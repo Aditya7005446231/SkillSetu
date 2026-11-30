@@ -1,6 +1,6 @@
 """
 Service for managing multiple resumes, active resume switching, and manual profile creation.
-Maintains Supabase persistence with in-memory dev cache fallback.
+Maintains Supabase persistence and raises on database write failures.
 """
 from __future__ import annotations
 
@@ -14,12 +14,9 @@ from ..schemas.student import StudentProfile
 
 logger = logging.getLogger(__name__)
 
-# In-memory dev cache: student_id -> list of resume dicts
-_DEV_RESUMES_CACHE: dict[str, list[dict[str, Any]]] = {}
-
 
 def list_student_resumes(client: Client, student_id: str) -> list[dict[str, Any]]:
-    """Return all resumes for a student."""
+    """Return all resumes for a student from Supabase."""
     try:
         response = (
             client.table("student_resumes")
@@ -28,12 +25,10 @@ def list_student_resumes(client: Client, student_id: str) -> list[dict[str, Any]
             .order("created_at", desc=False)
             .execute()
         )
-        if response.data:
-            return response.data
+        return response.data or []
     except Exception as exc:
-        logger.warning(f"Could not read student_resumes from Supabase ({exc}). Using dev cache.")
-
-    return _DEV_RESUMES_CACHE.get(student_id, [])
+        logger.exception(f"Could not read student_resumes from Supabase: {exc}")
+        raise
 
 
 def save_student_resume(
@@ -48,8 +43,9 @@ def save_student_resume(
     resume_id: str | None = None,
 ) -> dict[str, Any]:
     """
-    Save a new or updated resume profile.
+    Save a new or updated resume profile to Supabase.
     If make_active is True, marks all other resumes for this student as inactive.
+    Raises on database write failure.
     """
     res_id = resume_id or str(uuid.uuid4())
     now_iso = datetime.now(timezone.utc).isoformat()
@@ -67,22 +63,8 @@ def save_student_resume(
         "updated_at": now_iso,
     }
 
-    # Update in-memory dev cache
-    cached = _DEV_RESUMES_CACHE.setdefault(student_id, [])
-    if make_active:
-        for r in cached:
-            r["is_active"] = False
-
-    existing_idx = next((i for i, r in enumerate(cached) if r["id"] == res_id), None)
-    if existing_idx is not None:
-        cached[existing_idx] = record
-    else:
-        cached.append(record)
-
-    # Attempt Supabase write
     try:
         if make_active:
-            # Set other resumes to inactive
             (
                 client.table("student_resumes")
                 .update({"is_active": False})
@@ -95,24 +77,14 @@ def save_student_resume(
             on_conflict="id",
         ).execute()
     except Exception as exc:
-        logger.warning(f"Could not persist resume to Supabase ({exc}). Kept in dev cache.")
+        logger.exception(f"Could not persist resume to Supabase: {exc}")
+        raise
 
     return record
 
 
 def set_active_resume(client: Client, student_id: str, resume_id: str) -> dict[str, Any] | None:
-    """Set the active resume for a student and return it."""
-    # In-memory update
-    cached = _DEV_RESUMES_CACHE.get(student_id, [])
-    active_item = None
-    for r in cached:
-        if r["id"] == resume_id:
-            r["is_active"] = True
-            active_item = r
-        else:
-            r["is_active"] = False
-
-    # Supabase update
+    """Set the active resume for a student and return it. Raises on failure."""
     try:
         (
             client.table("student_resumes")
@@ -129,14 +101,14 @@ def set_active_resume(client: Client, student_id: str, resume_id: str) -> dict[s
         )
         if resp.data:
             return resp.data[0]
+        return None
     except Exception as exc:
-        logger.warning(f"Could not update active resume in Supabase ({exc}).")
-
-    return active_item
+        logger.exception(f"Could not update active resume in Supabase: {exc}")
+        raise
 
 
 def get_active_resume_profile(client: Client, student_id: str) -> dict[str, Any] | None:
-    """Retrieve the currently active resume/profile for matching."""
+    """Retrieve the currently active resume/profile from Supabase."""
     try:
         resp = (
             client.table("student_resumes")
@@ -148,13 +120,7 @@ def get_active_resume_profile(client: Client, student_id: str) -> dict[str, Any]
         )
         if resp.data:
             return resp.data[0]
-    except Exception:
-        pass
-
-    cached = _DEV_RESUMES_CACHE.get(student_id, [])
-    for r in cached:
-        if r.get("is_active"):
-            return r
-    if cached:
-        return cached[0]
-    return None
+        return None
+    except Exception as exc:
+        logger.exception(f"Could not query active resume from Supabase: {exc}")
+        raise

@@ -7,8 +7,6 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from app.agents.executor import AgentState, step_roadmap
-from app.schemas.agent_plan import PlanStep
 from app.services.learning_roadmap import build_learning_roadmaps
 
 
@@ -138,9 +136,8 @@ class LearningRoadmapTests(unittest.TestCase):
         self.assertEqual(first, second)
 
     def test_agent_executor_returns_target_and_shared_roadmaps(self):
-        state = AgentState("student-1")
-        state.student_skills = ["Python"]
-        state.matches = [
+        student_skills = ["Python"]
+        matches = [
             {
                 "job_id": "job-1",
                 "title": "Backend Developer",
@@ -156,23 +153,19 @@ class LearningRoadmapTests(unittest.TestCase):
                 "missing_skills": ["Docker"],
             },
         ]
-        step = PlanStep(
-            step="roadmap",
-            title="Build roadmap",
-            description="Use recommendation-backed gaps.",
-        )
 
-        with patch(
-            "app.agents.executor.get_framework_engine",
-            return_value=type("Engine", (), {"documents": FRAMEWORK})(),
-        ):
-            step_roadmap(state, step, None)
+        result = build_learning_roadmaps(matches, student_skills, FRAMEWORK)
+        roadmap = [
+            {"type": "target_job", **r} for r in result["target_roadmaps"]
+        ]
+        if result["shared_core"]["skills"]:
+            roadmap.append({"type": "shared_core", **result["shared_core"]})
 
         self.assertEqual(
-            [section["type"] for section in state.roadmap],
+            [section["type"] for section in roadmap],
             ["target_job", "target_job", "shared_core"],
         )
-        self.assertEqual(state.roadmap[-1]["skills"][0]["occurrences"], 2)
+        self.assertEqual(roadmap[-1]["skills"][0]["occurrences"], 2)
 
 
 if __name__ == "__main__":

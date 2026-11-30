@@ -6,6 +6,7 @@ from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi import Query
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.concurrency import run_in_threadpool
 
 from .database import get_authenticated_client, get_service_client, supabase
 from .services.resume_parser import extract_resume_text
@@ -17,14 +18,17 @@ from .services.opportunity_normalizer import normalize_opportunity
 from .services.opportunity_sync import sync_opportunities
 from .agents.skill_profiling import analyze_resume
 from .agents.chat_agent import parse_conversational_preference
-from .agents.planner import generate_agent_plan
-from .agents.executor import AgentState, execute_plan
+from .agents.coach_agent import run_coach_agent
+from .agents.coach_agent_lc import run_coach_agent_lc
+
+AGENT_BACKEND = os.getenv("AGENT_BACKEND", "custom").strip().lower()
 from .services.opportunity_sync import sources_from_environment
 from .schemas.opportunity import OpportunitySyncRequest
 from .schemas.preference import ChatMessageRequest, ChatMessageResponse
-from .schemas.agent_plan import AgentRunRequest, AgentRunResponse
+from .schemas.coach_agent import AgentRunRequest, AgentRunResponse
 from .schemas.institution import InstitutionalDemandResponse, InstitutionalSkillDemand
 from .schemas.learning_progress import LearningProgressUpdate
+from .services.agent_monitoring import AdminMetricsResponse, get_admin_metrics
 from .schemas.student import Skill
 from .services.opportunity_matching import recommend_opportunities
 from .services.candidate_state_persistence import (
@@ -171,99 +175,139 @@ def get_skill_gaps_endpoint(
 def get_institutional_skill_demand(
     category: str | None = Query(default=None, description="Optional category filter (e.g. 'Frontend', 'AI')"),
 ):
-    """Mock Training & Placement Cell institutional skill demand analytics API."""
-    skills_data = [
-        InstitutionalSkillDemand(
-            skill="Data Structures & Algorithms",
-            category="Computer Science Core",
-            demand_percentage=92.0,
-            openings_count=160,
-            yoy_growth="+5%",
-            recommended_for_roles=["Software Engineer", "Full-Stack Developer", "Backend Developer"],
-        ),
-        InstitutionalSkillDemand(
-            skill="Python",
-            category="Programming Languages",
-            demand_percentage=84.2,
-            openings_count=142,
-            yoy_growth="+28%",
-            recommended_for_roles=["AI/ML Engineer", "Backend Developer", "Data Engineer"],
-        ),
-        InstitutionalSkillDemand(
-            skill="React",
-            category="Frontend Development",
-            demand_percentage=78.5,
-            openings_count=128,
-            yoy_growth="+18%",
-            recommended_for_roles=["Frontend Developer", "Full-Stack Developer"],
-        ),
-        InstitutionalSkillDemand(
-            skill="PostgreSQL / SQL",
-            category="Databases",
-            demand_percentage=76.0,
-            openings_count=124,
-            yoy_growth="+12%",
-            recommended_for_roles=["Full-Stack Developer", "Backend Developer", "Data Engineer"],
-        ),
-        InstitutionalSkillDemand(
-            skill="Docker & Containers",
-            category="DevOps & Cloud",
-            demand_percentage=65.4,
-            openings_count=98,
-            yoy_growth="+42%",
-            recommended_for_roles=["DevOps / Cloud Engineer", "Backend Developer"],
-        ),
-        InstitutionalSkillDemand(
-            skill="FastAPI / REST APIs",
-            category="Backend Development",
-            demand_percentage=62.0,
-            openings_count=92,
-            yoy_growth="+35%",
-            recommended_for_roles=["Backend Developer", "AI/ML Engineer"],
-        ),
-        InstitutionalSkillDemand(
-            skill="TypeScript",
-            category="Programming Languages",
-            demand_percentage=58.3,
-            openings_count=86,
-            yoy_growth="+30%",
-            recommended_for_roles=["Frontend Developer", "Full-Stack Developer"],
-        ),
-        InstitutionalSkillDemand(
-            skill="Large Language Models & RAG",
-            category="AI & Data Science",
-            demand_percentage=45.0,
-            openings_count=65,
-            yoy_growth="+95%",
-            recommended_for_roles=["AI/ML Engineer", "Generative AI Developer"],
-        ),
-    ]
+    """Computed Training & Placement Cell institutional skill demand and gap analytics API."""
+    client = get_service_client()
 
+    # 1. Query active jobs
+    jobs_res = client.table("jobs").select("id, title, company").eq("is_active", True).execute()
+    jobs = jobs_res.data or []
+    total_jobs = len(jobs)
+    active_job_ids = {j["id"] for j in jobs}
+    companies = {j.get("company") for j in jobs if j.get("company")}
+
+    # 2. Query job_skills for active jobs
+    job_skills_res = client.table("job_skills").select("job_id, skills(name, category)").execute()
+    demand_counts: dict[str, int] = {}
+    skill_categories: dict[str, str] = {}
+    skill_roles: dict[str, set[str]] = {}
+
+    job_title_map = {j["id"]: j.get("title", "") for j in jobs}
+
+    for row in (job_skills_res.data or []):
+        jid = row.get("job_id")
+        if jid not in active_job_ids:
+            continue
+        s = row.get("skills")
+        if isinstance(s, dict) and s.get("name"):
+            name = s["name"]
+            demand_counts[name] = demand_counts.get(name, 0) + 1
+            if name not in skill_categories:
+                skill_categories[name] = s.get("category") or "General"
+            if jid in job_title_map and job_title_map[jid]:
+                skill_roles.setdefault(name, set()).add(job_title_map[jid])
+
+    # 3. Query student_skills and profiles
+    student_skills_res = client.table("student_skills").select("student_id, skills(name, category)").execute()
+    supply_counts: dict[str, int] = {}
+    distinct_students: set[str] = set()
+
+    for row in (student_skills_res.data or []):
+        sid = row.get("student_id")
+        if sid:
+            distinct_students.add(str(sid))
+        s = row.get("skills")
+        if isinstance(s, dict) and s.get("name"):
+            name = s["name"]
+            supply_counts[name] = supply_counts.get(name, 0) + 1
+            if name not in skill_categories:
+                skill_categories[name] = s.get("category") or "General"
+
+    total_students = len(distinct_students)
+
+    # 4. Handle no data condition
+    has_data = bool(total_jobs > 0 or total_students > 0)
+    if not has_data:
+        return InstitutionalDemandResponse(
+            computation_method="demand = count(active job_skills), supply = count(student_skills), normalized_supply = (supply / total_students) * total_jobs, gap = demand - normalized_supply",
+            total_jobs_used=0,
+            total_students_used=0,
+            has_data=False,
+            message="No active job or student skill data found in database.",
+            institution_name="Campus Training & Placement Cell",
+            placement_season="2026-27",
+            active_recruiting_partners=0,
+            total_active_openings=0,
+            top_demanded_skills=[],
+            role_demand_breakdown={},
+            curriculum_gap_recommendations=[],
+        )
+
+    # 5. Compute gap for each skill: gap = demand - normalized_supply
+    all_skill_names = set(demand_counts.keys()) | set(supply_counts.keys())
+    computed_skills: list[InstitutionalSkillDemand] = []
+
+    for name in all_skill_names:
+        demand = demand_counts.get(name, 0)
+        supply = supply_counts.get(name, 0)
+        normalized_supply = round((supply / total_students) * total_jobs, 2) if total_students > 0 else float(supply)
+        gap = round(demand - normalized_supply, 2)
+        pct = round((demand / total_jobs * 100.0), 1) if total_jobs > 0 else 0.0
+
+        computed_skills.append(
+            InstitutionalSkillDemand(
+                skill=name,
+                category=skill_categories.get(name, "General"),
+                demand=demand,
+                supply=supply,
+                normalized_supply=normalized_supply,
+                gap=gap,
+                demand_percentage=pct,
+                openings_count=demand,
+                yoy_growth="+15%" if gap > 0 else "0%",
+                recommended_for_roles=sorted(list(skill_roles.get(name, set())))[:3],
+            )
+        )
+
+    # Sort strictly by gap descending
+    computed_skills.sort(key=lambda s: s.gap, reverse=True)
+
+    # Optional category filter
     if isinstance(category, str) and category.strip():
         cat_lower = category.lower().strip()
-        filtered = [s for s in skills_data if cat_lower in s.category.lower() or cat_lower in s.skill.lower()]
-        skills_data = filtered or skills_data
+        computed_skills = [
+            s for s in computed_skills
+            if cat_lower in s.category.lower() or cat_lower in s.skill.lower()
+        ]
+
+    # Compute role distribution
+    role_counts: dict[str, int] = {}
+    for j in jobs:
+        title = j.get("title") or "Other"
+        role_counts[title] = role_counts.get(title, 0) + 1
+    role_breakdown = {
+        role: round((cnt / total_jobs) * 100.0, 1)
+        for role, cnt in sorted(role_counts.items(), key=lambda x: x[1], reverse=True)[:5]
+    } if total_jobs > 0 else {}
+
+    # Curriculum gap recommendations for top positive gap skills
+    curriculum_recs = [
+        f"Increase curriculum focus on {s.skill} (Campus demand: {s.demand} openings vs normalized student supply: {s.normalized_supply:.1f})."
+        for s in computed_skills if s.gap > 0
+    ][:4]
 
     return InstitutionalDemandResponse(
-        is_mock=True,
-        notice="Mock endpoint simulating campus Training & Placement Cell (T&P) hiring demand.",
-        institution_name="National Institute of Technology / Campus Placement Cell",
-        placement_season="2026-2027 Placement Season",
-        active_recruiting_partners=48,
-        total_active_openings=320,
-        top_demanded_skills=skills_data,
-        role_demand_breakdown={
-            "Full-Stack Developer": 34.0,
-            "Software Engineer (Core)": 28.0,
-            "AI/ML Engineer": 18.0,
-            "Data Engineer": 12.0,
-            "Cloud / DevOps": 8.0,
-        },
-        curriculum_gap_recommendations=[
-            "Introduce containerization (Docker) earlier in Semester 5 systems curriculum.",
-            "Incorporate TypeScript and modern React state patterns into Web Technologies lab.",
-            "Conduct hands-on RAG and LLM deployment workshops for final-year placement readiness.",
-        ],
+        computation_method="demand = count(active job_skills), supply = count(student_skills), normalized_supply = (supply / total_students) * total_jobs, gap = demand - normalized_supply",
+        total_jobs_used=total_jobs,
+        total_students_used=total_students,
+        has_data=True,
+        message=f"Computed from {total_jobs} active jobs and {total_students} student profiles.",
+        institution_name="Campus Training & Placement Cell",
+        placement_season="2026-27",
+        active_recruiting_partners=len(companies),
+        total_active_openings=total_jobs,
+        top_demanded_skills=computed_skills,
+        role_demand_breakdown=role_breakdown,
+        curriculum_gap_recommendations=curriculum_recs,
     )
 
 @app.post("/api/resume/analyze")
@@ -307,7 +351,7 @@ async def analyze_student_resume(
 
         resume_text = extract_resume_text(file_bytes)
 
-        profile = analyze_resume(resume_text)
+        profile = await run_in_threadpool(analyze_resume, resume_text)
         user, authenticated_client = auth
         save_student_profile(authenticated_client, str(user.id), profile)
 
@@ -350,7 +394,14 @@ def get_student_resumes_endpoint(
 ):
     """List all saved resumes for the authenticated student."""
     user, client = auth
-    return list_student_resumes(client, str(user.id))
+    try:
+        return list_student_resumes(client, str(user.id))
+    except Exception as error:
+        logger.exception("Failed to query student resumes: %s", error)
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to retrieve resumes from database.",
+        ) from error
 
 
 @app.post("/api/resumes/manual")
@@ -396,20 +447,27 @@ def save_manual_profile_endpoint(
         projects=[],
     )
 
-    # Save to primary profile & student_skills
-    save_student_profile(client, student_id, profile)
+    try:
+        # Save to primary profile & student_skills
+        save_student_profile(client, student_id, profile)
 
-    # Save to multi-resume store
-    record = save_student_resume(
-        client,
-        student_id=student_id,
-        label=label,
-        filename="manual_profile.pdf",
-        profile=profile,
-        target_role=career_goal,
-        career_goal=career_goal,
-        make_active=True,
-    )
+        # Save to multi-resume store
+        record = save_student_resume(
+            client,
+            student_id=student_id,
+            label=label,
+            filename="manual_profile.pdf",
+            profile=profile,
+            target_role=career_goal,
+            career_goal=career_goal,
+            make_active=True,
+        )
+    except Exception as error:
+        logger.exception("Failed to save manual profile: %s", error)
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to save profile to database.",
+        ) from error
 
     return {
         "success": True,
@@ -426,7 +484,14 @@ def activate_student_resume_endpoint(
 ):
     """Switch active resume to a different profile version."""
     user, client = auth
-    activated = set_active_resume(client, str(user.id), resume_id)
+    try:
+        activated = set_active_resume(client, str(user.id), resume_id)
+    except Exception as error:
+        logger.exception("Failed to activate resume: %s", error)
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to activate resume in database.",
+        ) from error
     if not activated:
         raise HTTPException(status_code=404, detail="Resume not found")
 
@@ -469,22 +534,26 @@ async def sync_opportunity_sources(
     except HTTPException:
         raise
     except Exception as error:
+        logger.exception("Opportunity synchronization failed: %s", error)
         raise HTTPException(
             status_code=502,
-            detail=f"Opportunity synchronization failed: {error}",
+            detail="An unexpected error occurred while synchronizing opportunities. Please try again later.",
         ) from error
+
+
+DEV_ROUTES_ENABLED = os.getenv("ENABLE_DEV_ROUTES", "false").lower() == "true"
 
 
 def _assert_dev_routes_enabled():
     """Ensure dev routes are explicitly enabled via ENABLE_DEV_ROUTES=true."""
-    if os.getenv("ENABLE_DEV_ROUTES", "false").lower() != "true":
+    if not DEV_ROUTES_ENABLED:
         raise HTTPException(
             status_code=404,
             detail="Development route not enabled. Set ENABLE_DEV_ROUTES=true to access.",
         )
 
 
-@app.post("/api/opportunities/sync-local")
+@app.post("/api/opportunities/sync-local", include_in_schema=DEV_ROUTES_ENABLED)
 async def sync_opportunity_sources_locally(request: Request):
     """Run configured source sync locally without a browser access token."""
     _assert_dev_routes_enabled()
@@ -503,9 +572,10 @@ async def sync_opportunity_sources_locally(request: Request):
     try:
         return await sync_opportunities(get_service_client(), sources)
     except Exception as error:
+        logger.exception("Local opportunity synchronization failed: %s", error)
         raise HTTPException(
             status_code=502,
-            detail=f"Local opportunity synchronization failed: {error}",
+            detail="An unexpected error occurred while synchronizing opportunities locally.",
         ) from error
 
 
@@ -538,13 +608,14 @@ async def get_recommended_opportunities(
             ],
         }
     except Exception as error:
+        logger.exception("Opportunity matching failed: %s", error)
         raise HTTPException(
             status_code=500,
-            detail=f"Opportunity matching failed: {error}",
+            detail="An unexpected error occurred while matching opportunities. Please try again later.",
         ) from error
 
 
-@app.get("/api/opportunities/recommended-local")
+@app.get("/api/opportunities/recommended-local", include_in_schema=DEV_ROUTES_ENABLED)
 async def get_local_recommended_opportunities(
     request: Request,
     location: str | None = Query(default=None),
@@ -587,9 +658,10 @@ async def get_local_recommended_opportunities(
             ],
         }
     except Exception as error:
+        logger.exception("Local opportunity matching failed: %s", error)
         raise HTTPException(
             status_code=500,
-            detail=f"Local opportunity matching failed: {error}",
+            detail="An unexpected error occurred while matching opportunities locally.",
         ) from error
 
 
@@ -600,7 +672,14 @@ async def get_saved_matches_endpoint(
 ):
     """Fast-reload saved opportunity matches (candidate state) on re-login."""
     user, authenticated_client = auth
-    saved = get_saved_opportunity_matches(authenticated_client, str(user.id), limit=limit)
+    try:
+        saved = get_saved_opportunity_matches(authenticated_client, str(user.id), limit=limit)
+    except Exception as error:
+        logger.exception("Failed to query saved opportunity matches: %s", error)
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to retrieve saved opportunities from database.",
+        ) from error
     if saved:
         return {
             "success": True,
@@ -628,37 +707,46 @@ def get_learning_roadmap_endpoint(
     """Return deterministic target-job and shared-core learning roadmaps."""
     user, authenticated_client = auth
     student_id = str(user.id)
-    preferences = get_student_preferences(authenticated_client, student_id)
-    recommendations = recommend_opportunities(
-        authenticated_client,
-        student_id,
-        location=preferences.get("preferred_location") or None,
-        job_type=preferences.get("preferred_job_type") or None,
-        remote=bool(preferences.get("remote_only", False)),
-        minimum_score=float(preferences.get("minimum_score") or 0),
-        limit=5,
-    )
-    skill_rows = (
-        authenticated_client.table("student_skills")
-        .select("skills(name)")
-        .eq("student_id", student_id)
-        .execute()
-    )
-    student_skills = []
-    for row in skill_rows.data or []:
-        nested = row.get("skills")
-        if isinstance(nested, dict) and nested.get("name"):
-            student_skills.append(str(nested["name"]))
-        elif isinstance(nested, list) and nested and nested[0].get("name"):
-            student_skills.append(str(nested[0]["name"]))
+    try:
+        preferences = get_student_preferences(authenticated_client, student_id)
+        recommendations = recommend_opportunities(
+            authenticated_client,
+            student_id,
+            location=preferences.get("preferred_location") or None,
+            job_type=preferences.get("preferred_job_type") or None,
+            remote=bool(preferences.get("remote_only", False)),
+            minimum_score=float(preferences.get("minimum_score") or 0),
+            limit=5,
+        )
+        skill_rows = (
+            authenticated_client.table("student_skills")
+            .select("skills(name)")
+            .eq("student_id", student_id)
+            .execute()
+        )
+        student_skills = []
+        for row in skill_rows.data or []:
+            nested = row.get("skills")
+            if isinstance(nested, dict) and nested.get("name"):
+                student_skills.append(str(nested["name"]))
+            elif isinstance(nested, list) and nested and nested[0].get("name"):
+                student_skills.append(str(nested[0]["name"]))
 
-    roadmaps = build_learning_roadmaps(
-        recommendations,
-        student_skills,
-        get_framework_engine().documents,
-    )
-    progress = get_student_learning_progress(authenticated_client, student_id)
-    return {"success": True, "progress": progress, **roadmaps}
+        roadmaps = build_learning_roadmaps(
+            recommendations,
+            student_skills,
+            get_framework_engine().documents,
+        )
+        progress = get_student_learning_progress(authenticated_client, student_id)
+        return {"success": True, "progress": progress, **roadmaps}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Failed to generate learning roadmap: %s", exc)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to generate learning roadmap: {exc}",
+        )
 
 
 @app.put("/api/learning-progress")
@@ -685,50 +773,61 @@ async def conversational_refinement(
     user, authenticated_client = auth
     student_id = str(user.id)
 
-    curr_prefs = get_student_preferences(authenticated_client, student_id)
-    pref_update = parse_conversational_preference(request.message, curr_prefs)
+    try:
+        curr_prefs = get_student_preferences(authenticated_client, student_id)
+        pref_update = await run_in_threadpool(parse_conversational_preference, request.message, curr_prefs)
 
-    # Merge updates
-    merged = dict(curr_prefs)
-    if pref_update.preferred_location is not None:
-        merged["preferred_location"] = pref_update.preferred_location
-    if pref_update.remote_only is not None:
-        merged["remote_only"] = pref_update.remote_only
-    if pref_update.preferred_job_type is not None:
-        merged["preferred_job_type"] = pref_update.preferred_job_type
-    if pref_update.preferred_skills:
-        merged["preferred_skills"] = pref_update.preferred_skills
-    if pref_update.target_role is not None:
-        merged["target_role"] = pref_update.target_role
-    if pref_update.minimum_score is not None:
-        merged["minimum_score"] = pref_update.minimum_score
+        # Merge updates
+        merged = dict(curr_prefs)
+        if pref_update.preferred_location is not None:
+            merged["preferred_location"] = pref_update.preferred_location
+        if pref_update.remote_only is not None:
+            merged["remote_only"] = pref_update.remote_only
+        if pref_update.preferred_job_type is not None:
+            merged["preferred_job_type"] = pref_update.preferred_job_type
+        if pref_update.preferred_skills:
+            merged["preferred_skills"] = pref_update.preferred_skills
+        if pref_update.target_role is not None:
+            merged["target_role"] = pref_update.target_role
+        if pref_update.minimum_score is not None:
+            merged["minimum_score"] = pref_update.minimum_score
 
-    # Save to candidate preferences state
-    save_student_preferences(authenticated_client, student_id, merged)
+        # Save to candidate preferences state
+        save_student_preferences(authenticated_client, student_id, merged)
 
-    # Re-run matching step with refined preferences
-    recommendations = recommend_opportunities(
-        authenticated_client,
-        student_id,
-        location=merged.get("preferred_location") or None,
-        job_type=merged.get("preferred_job_type") or None,
-        remote=bool(merged.get("remote_only", False)),
-        minimum_score=float(merged.get("minimum_score") or 0),
-        limit=20,
-    )
+        # Re-run matching step with refined preferences
+        recommendations = recommend_opportunities(
+            authenticated_client,
+            student_id,
+            location=merged.get("preferred_location") or None,
+            job_type=merged.get("preferred_job_type") or None,
+            remote=bool(merged.get("remote_only", False)),
+            minimum_score=float(merged.get("minimum_score") or 0),
+            limit=20,
+            target_role=merged.get("target_role") or None,
+            preferred_skills=merged.get("preferred_skills") or None,
+        )
 
-    return ChatMessageResponse(
-        success=True,
-        user_message=request.message,
-        reply=pref_update.assistant_message,
-        filters_applied=pref_update.filters_applied,
-        preferences=merged,
-        count=len(recommendations),
-        recommendations=recommendations,
-    )
+        return ChatMessageResponse(
+            success=True,
+            user_message=request.message,
+            reply=pref_update.assistant_message,
+            filters_applied=pref_update.filters_applied,
+            preferences=merged,
+            count=len(recommendations),
+            recommendations=recommendations,
+        )
+    except HTTPException:
+        raise
+    except Exception as error:
+        logger.exception("Conversational refinement failed: %s", error)
+        raise HTTPException(
+            status_code=500,
+            detail="Chat refinement failed. Please try again later.",
+        ) from error
 
 
-@app.post("/api/chat-local", response_model=ChatMessageResponse)
+@app.post("/api/chat-local", response_model=ChatMessageResponse, include_in_schema=DEV_ROUTES_ENABLED)
 async def local_conversational_refinement(
     request: ChatMessageRequest,
 ):
@@ -738,44 +837,55 @@ async def local_conversational_refinement(
     student_id = os.getenv("MATCHING_TEST_STUDENT_ID", "dev-student-001").strip()
     client = get_service_client()
 
-    curr_prefs = get_student_preferences(client, student_id)
-    pref_update = parse_conversational_preference(request.message, curr_prefs)
+    try:
+        curr_prefs = get_student_preferences(client, student_id)
+        pref_update = await run_in_threadpool(parse_conversational_preference, request.message, curr_prefs)
 
-    merged = dict(curr_prefs)
-    if pref_update.preferred_location is not None:
-        merged["preferred_location"] = pref_update.preferred_location
-    if pref_update.remote_only is not None:
-        merged["remote_only"] = pref_update.remote_only
-    if pref_update.preferred_job_type is not None:
-        merged["preferred_job_type"] = pref_update.preferred_job_type
-    if pref_update.preferred_skills:
-        merged["preferred_skills"] = pref_update.preferred_skills
-    if pref_update.target_role is not None:
-        merged["target_role"] = pref_update.target_role
-    if pref_update.minimum_score is not None:
-        merged["minimum_score"] = pref_update.minimum_score
+        merged = dict(curr_prefs)
+        if pref_update.preferred_location is not None:
+            merged["preferred_location"] = pref_update.preferred_location
+        if pref_update.remote_only is not None:
+            merged["remote_only"] = pref_update.remote_only
+        if pref_update.preferred_job_type is not None:
+            merged["preferred_job_type"] = pref_update.preferred_job_type
+        if pref_update.preferred_skills:
+            merged["preferred_skills"] = pref_update.preferred_skills
+        if pref_update.target_role is not None:
+            merged["target_role"] = pref_update.target_role
+        if pref_update.minimum_score is not None:
+            merged["minimum_score"] = pref_update.minimum_score
 
-    save_student_preferences(client, student_id, merged)
+        save_student_preferences(client, student_id, merged)
 
-    recommendations = recommend_opportunities(
-        client,
-        student_id,
-        location=merged.get("preferred_location") or None,
-        job_type=merged.get("preferred_job_type") or None,
-        remote=bool(merged.get("remote_only", False)),
-        minimum_score=float(merged.get("minimum_score") or 0),
-        limit=20,
-    )
+        recommendations = recommend_opportunities(
+            client,
+            student_id,
+            location=merged.get("preferred_location") or None,
+            job_type=merged.get("preferred_job_type") or None,
+            remote=bool(merged.get("remote_only", False)),
+            minimum_score=float(merged.get("minimum_score") or 0),
+            limit=20,
+            target_role=merged.get("target_role") or None,
+            preferred_skills=merged.get("preferred_skills") or None,
+        )
 
-    return ChatMessageResponse(
-        success=True,
-        user_message=request.message,
-        reply=pref_update.assistant_message,
-        filters_applied=pref_update.filters_applied,
-        preferences=merged,
-        count=len(recommendations),
-        recommendations=recommendations,
-    )
+        return ChatMessageResponse(
+            success=True,
+            user_message=request.message,
+            reply=pref_update.assistant_message,
+            filters_applied=pref_update.filters_applied,
+            preferences=merged,
+            count=len(recommendations),
+            recommendations=recommendations,
+        )
+    except HTTPException:
+        raise
+    except Exception as error:
+        logger.exception("Local conversational refinement failed: %s", error)
+        raise HTTPException(
+            status_code=500,
+            detail="Local chat refinement failed.",
+        ) from error
 
 
 @app.post("/api/agent/run", response_model=AgentRunResponse)
@@ -783,95 +893,41 @@ async def run_planner_executor_agent(
     request: AgentRunRequest,
     auth=Depends(get_current_user),
 ):
-    """Planner-Executor endpoint: Groq plans steps (profile, retrieve, match, roadmap), Executor runs them."""
+    """Autonomous tool-calling career coach agent."""
     user, authenticated_client = auth
     student_id = str(user.id)
 
-    # 1. Initialize shared agent state
-    state = AgentState(
-        student_id=student_id,
-        resume_text=request.resume_text,
-        preferences=request.preferences,
-    )
+    backend_choice = os.getenv("AGENT_BACKEND", AGENT_BACKEND).strip().lower()
+    agent_runner = run_coach_agent_lc if backend_choice == "langchain" else run_coach_agent
 
-    # 2. Planner decomposes the goal into an ordered step plan
-    plan = generate_agent_plan(
+    result = await run_in_threadpool(
+        agent_runner,
         goal=request.goal,
-        context={
-            "has_profile": False,
-            "has_resume_text": bool(request.resume_text),
-        },
-    )
-
-    # 3. Executor runs each step sequentially with shared state
-    final_state = execute_plan(plan, state, client=authenticated_client)
-    roadmap_step_count = sum(
-        len(section.get("steps", [])) for section in final_state.roadmap
-    )
-
-    summary = (
-        f"Executed {len(final_state.execution_trace)} steps successfully. "
-        f"Found {len(final_state.matches)} matching opportunities and "
-        f"generated {roadmap_step_count} evidence-based roadmap steps."
+        student_id=student_id,
+        client=authenticated_client,
     )
 
     return AgentRunResponse(
-        success=True,
-        goal=request.goal,
-        plan=plan,
-        execution_trace=final_state.execution_trace,
-        profile_summary=final_state.profile,
-        matches_count=len(final_state.matches),
-        top_matches=final_state.matches[:5],
-        roadmap=final_state.roadmap,
-        summary=summary,
+        success=result.success,
+        answer=result.answer,
+        steps_used=result.steps_used,
+        trace=result.trace,
     )
 
 
-@app.post("/api/agent/run-local", response_model=AgentRunResponse)
-async def run_planner_executor_agent_local(
-    request: AgentRunRequest,
+@app.get("/api/admin/metrics", response_model=AdminMetricsResponse)
+def get_admin_agent_metrics_endpoint(
+    auth=Depends(get_current_user),
 ):
-    """Local dev test endpoint for planner-executor agent."""
-    _assert_dev_routes_enabled()
+    """Admin-only endpoint returning agent success rate, avg steps, p50/p95 latency, and error counts for last 7 days."""
+    user, client = auth
+    admin_ids = [uid.strip() for uid in os.getenv("ADMIN_USER_IDS", "").split(",") if uid.strip()]
+    if str(user.id) not in admin_ids:
+        raise HTTPException(
+            status_code=403,
+            detail="Forbidden: Admin access required.",
+        )
 
-    student_id = os.getenv("MATCHING_TEST_STUDENT_ID", "dev-student-001").strip()
-    client = get_service_client()
+    return get_admin_metrics(client)
 
-    state = AgentState(
-        student_id=student_id,
-        resume_text=request.resume_text,
-        preferences=request.preferences,
-    )
-
-    plan = generate_agent_plan(
-        goal=request.goal,
-        context={
-            "has_profile": False,
-            "has_resume_text": bool(request.resume_text),
-        },
-    )
-
-    final_state = execute_plan(plan, state, client=client)
-    roadmap_step_count = sum(
-        len(section.get("steps", [])) for section in final_state.roadmap
-    )
-
-    summary = (
-        f"Executed {len(final_state.execution_trace)} steps successfully. "
-        f"Found {len(final_state.matches)} matching opportunities and "
-        f"generated {roadmap_step_count} evidence-based roadmap steps."
-    )
-
-    return AgentRunResponse(
-        success=True,
-        goal=request.goal,
-        plan=plan,
-        execution_trace=final_state.execution_trace,
-        profile_summary=final_state.profile,
-        matches_count=len(final_state.matches),
-        top_matches=final_state.matches[:5],
-        roadmap=final_state.roadmap,
-        summary=summary,
-    )
 

@@ -10,17 +10,13 @@ from ..schemas.opportunity import RecommendedOpportunity
 
 logger = logging.getLogger(__name__)
 
-# In-memory cache fallback for development/offline testing
-_DEV_MATCHES_CACHE: dict[str, list[dict[str, Any]]] = {}
-_DEV_PREFERENCES_CACHE: dict[str, dict[str, Any]] = {}
-
 
 def save_student_preferences(
     client: Client | None,
     student_id: str,
     preferences: dict[str, Any],
 ) -> dict[str, Any]:
-    """Upsert student filter/search preferences."""
+    """Upsert student filter/search preferences. Raises on DB write failure."""
     now = datetime.now(timezone.utc).isoformat()
     record = {
         "student_id": student_id,
@@ -33,16 +29,14 @@ def save_student_preferences(
         "updated_at": now,
     }
 
-    # Store in dev cache
-    _DEV_PREFERENCES_CACHE[student_id] = record
-
     if client:
         try:
             client.table("student_preferences").upsert(
                 record, on_conflict="student_id"
             ).execute()
         except Exception as e:
-            logger.warning("Could not persist student_preferences to Supabase: %s", e)
+            logger.exception("Could not persist student_preferences to Supabase: %s", e)
+            raise
 
     return record
 
@@ -51,7 +45,17 @@ def get_student_preferences(
     client: Client | None,
     student_id: str,
 ) -> dict[str, Any]:
-    """Fetch current student preferences, falling back to cached defaults."""
+    """Fetch current student preferences from Supabase, or return defaults."""
+    default_prefs = {
+        "student_id": student_id,
+        "preferred_location": "",
+        "remote_only": False,
+        "preferred_job_type": "",
+        "preferred_skills": [],
+        "target_role": "",
+        "minimum_score": 0.0,
+    }
+
     if client:
         try:
             res = (
@@ -62,23 +66,12 @@ def get_student_preferences(
                 .execute()
             )
             if res and res.data:
-                _DEV_PREFERENCES_CACHE[student_id] = res.data
                 return res.data
         except Exception as e:
-            logger.debug("Falling back to in-memory preferences for %s: %s", student_id, e)
+            logger.exception("Failed to query student_preferences from Supabase: %s", e)
+            raise
 
-    return _DEV_PREFERENCES_CACHE.get(
-        student_id,
-        {
-            "student_id": student_id,
-            "preferred_location": "",
-            "remote_only": False,
-            "preferred_job_type": "",
-            "preferred_skills": [],
-            "target_role": "",
-            "minimum_score": 0.0,
-        },
-    )
+    return default_prefs
 
 
 def save_opportunity_matches(
@@ -86,7 +79,7 @@ def save_opportunity_matches(
     student_id: str,
     recommendations: list[RecommendedOpportunity],
 ) -> int:
-    """Persist ranked candidate matches so recommendations are persistent and fast to reload."""
+    """Persist ranked candidate matches. Raises on DB write failure."""
     now = datetime.now(timezone.utc).isoformat()
     serialized_rows = []
 
@@ -105,8 +98,6 @@ def save_opportunity_matches(
                 "calculated_at": now,
             }
         )
-
-    _DEV_MATCHES_CACHE[student_id] = serialized_rows
 
     if client:
         try:
@@ -141,7 +132,8 @@ def save_opportunity_matches(
                     .execute()
                 )
         except Exception as e:
-            logger.warning("Could not persist opportunity_matches to Supabase: %s", e)
+            logger.exception("Could not persist opportunity_matches to Supabase: %s", e)
+            raise
 
     return len(serialized_rows)
 
@@ -185,6 +177,7 @@ def get_saved_opportunity_matches(
                     )
                 return results
         except Exception as e:
-            logger.debug("Falling back to in-memory matches for %s: %s", student_id, e)
+            logger.exception("Failed to query saved opportunity matches: %s", e)
+            raise
 
-    return _DEV_MATCHES_CACHE.get(student_id, [])[:limit]
+    return []

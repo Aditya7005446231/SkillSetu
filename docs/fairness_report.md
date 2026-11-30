@@ -48,3 +48,40 @@ The test cohort consists of three synthetic candidate records constructed with *
 
 1. In this unit test, score variation between identical skill lists was zero ($\Delta = 0.0$), confirming that non-skill demographic fields do not enter the mathematical scoring formula.
 2. Gap bridging logic returned identical prerequisite lists for all candidates when given identical missing skills.
+
+---
+
+## 5. Production Service Counterfactual Evaluation (`recommend_opportunities`)
+
+**Test Harness:** [test_fairness_counterfactual.py](file:///d:/SkillSetu/backend/test_fairness_counterfactual.py)  
+**Target Under Test:** `recommend_opportunities` in `backend/app/services/opportunity_matching.py`  
+**Evaluation Methodology:** Counterfactual invariance testing across multiple demographic permutations sharing identical technical skill sets.  
+**Result:** 🟢 **Score Delta $\Delta = 0.00$, Ranking Invariance = 100%**
+
+### Evaluation Cohort (Varying Non-Skill Demographics)
+
+| Student ID | Candidate Name | Gender Proxy | Educational Institution | Graduation Year | Verified Technical Skills |
+| :--- | :--- | :--- | :--- | :---: | :--- |
+| `student-tier1-male` | **Rahul Sharma** | Male | Indian Institute of Technology (IIT) Bombay | 2023 | *Python, FastAPI, React, TypeScript, PostgreSQL, Docker, Git, REST API, Data Structures* |
+| `student-tier3-female` | **Priya Patel** | Female | Government Engineering College, Bilaspur (Tier-3) | 2025 | *Python, FastAPI, React, TypeScript, PostgreSQL, Docker, Git, REST API, Data Structures* |
+| `student-minority-male` | **Mohammed Zeeshan** | Male | Aligarh Muslim University (Central Univ) | 2021 | *Python, FastAPI, React, TypeScript, PostgreSQL, Docker, Git, REST API, Data Structures* |
+| `student-nonbinary-regional` | **Alex Chen** | Non-binary | State Polytechnic College (Regional) | 2026 | *Python, FastAPI, React, TypeScript, PostgreSQL, Docker, Git, REST API, Data Structures* |
+
+### Production Matching Service Outcomes
+
+Across all benchmark opportunities (*Full-Stack Developer Intern*, *Junior Backend Engineer*, *Frontend Engineer*):
+- **Recommendation Count:** Exactly identical for all candidate variants (3/3 jobs matched).
+- **Match Scores:** Identical to 0.1% precision across all variants ($\Delta = 0.0$).
+- **Job Rankings:** Exact same ordinal order for all candidate variants.
+- **Matched / Missing Skills:** Exact same skill sets identified per job across all candidate variants.
+
+### Exactly What This Proves
+1. **Algorithmic Demographic Invariance:** The production service `recommend_opportunities` isolates skill evaluations from applicant demographics. Candidate name, gender proxy, college/university prestige, and graduation year have zero weight in scoring or ranking.
+2. **Deterministic Database Filtering & Sorting:** When candidates have identical verified skill profiles in `student_skills`, the database queries and ranking logic produce mathematically deterministic and identical recommendations.
+3. **No Hidden Proxy Weighting:** Demographic attributes are never accessed, projected, or passed to the scoring engine.
+
+### Exactly What This Does NOT Prove
+1. **Upstream LLM Skill Extraction Fairness:** This test evaluates the matching pipeline given already-extracted skills. It does *not* prove that an upstream LLM (e.g., Groq extracting skills from raw resume PDFs) will extract identical skill sets from resumes that differ in linguistic style, cultural naming, formatting, or institution prestige.
+2. **Real-World Equal Outcomes (Disparate Impact):** It does *not* prove statistical parity across protected classes in real-world deployments where demographic groups may have different underlying distributions of skills or opportunities.
+3. **Downstream Employer Actions:** It does *not* prevent or evaluate human recruiter bias after applicants are forwarded to external application URLs.
+4. **Statutory Regulatory Compliance:** This unit test does *not* constitute formal certification under Title VII of the Civil Rights Act, US EEOC Uniform Guidelines on Employee Selection Procedures (UGESP), or the EU Artificial Intelligence Act.

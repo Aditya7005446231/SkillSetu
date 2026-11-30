@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react'
 import {
   Bot,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   FileUp,
   Sparkles,
   Send,
@@ -15,9 +17,11 @@ import {
   Award,
   Layers,
   Save,
-  LoaderCircle
+  LoaderCircle,
+  Wrench,
+  AlertCircle
 } from 'lucide-react'
-import { sendChatMessage } from '../services/opportunities'
+import { runCoachAgent } from '../services/opportunities'
 import { saveManualProfile } from '../services/resume'
 
 export function ProfileSettingsPage({ studentName = 'Aditya Raj Rai' }) {
@@ -511,22 +515,27 @@ export function CareerAssistantChatPage() {
   const [messages, setMessages] = useState([
     {
       sender: 'bot',
-      text: "Hi Aditya! I am your AI career guide. Ask me anything about placement readiness, matching jobs, or bridging skill gaps.",
+      text: "Hi! I am your SkillSetu AI Career Coach Agent. Ask me about matching jobs, skill gaps, learning roadmaps, resume bullets, or interview prep.",
     },
   ])
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
+  const [expandedTraces, setExpandedTraces] = useState({})
 
   const quickPrompts = [
-    'Find matching jobs',
-    'Improve my skills',
-    'View my roadmap',
-    'Check application status',
+    'What should I learn this month?',
+    'Find remote backend internships for me',
+    'Give me 3 interview questions for Python',
+    'Analyze my profile and top job skill gaps',
   ]
 
+  function toggleTrace(idx) {
+    setExpandedTraces((prev) => ({ ...prev, [idx]: !prev[idx] }))
+  }
+
   async function handleSend(textToSend) {
-    const query = textToSend || input
-    if (!query.trim()) return
+    const query = (textToSend || input).trim()
+    if (!query || loading) return
 
     const newMsgs = [...messages, { sender: 'user', text: query }]
     setMessages(newMsgs)
@@ -534,10 +543,32 @@ export function CareerAssistantChatPage() {
     setLoading(true)
 
     try {
-      const res = await sendChatMessage(query, { skills: ['Python', 'React', 'FastAPI'] })
-      setMessages([...newMsgs, { sender: 'bot', text: res.reply || 'Here are the best matches for your preference.' }])
-    } catch {
-      setMessages([...newMsgs, { sender: 'bot', text: `Got it! Filtered opportunities for: "${query}". Check the Opportunities tab to apply.` }])
+      const res = await runCoachAgent(query)
+      setMessages([
+        ...newMsgs,
+        {
+          sender: 'bot',
+          text: res.answer || 'No answer generated.',
+          success: res.success,
+          stepsUsed: res.steps_used ?? 0,
+          trace: Array.isArray(res.trace) ? res.trace : [],
+        },
+      ])
+    } catch (err) {
+      const errMsg =
+        err?.response?.data?.detail ||
+        err?.message ||
+        'Could not reach the Career Coach Agent.'
+      setMessages([
+        ...newMsgs,
+        {
+          sender: 'bot',
+          text: `Error: ${errMsg}`,
+          success: false,
+          stepsUsed: 0,
+          trace: [],
+        },
+      ])
     } finally {
       setLoading(false)
     }
@@ -547,32 +578,125 @@ export function CareerAssistantChatPage() {
     <div className="cb-page-container">
       <div style={{ marginBottom: '20px' }}>
         <h1 style={{ fontSize: '1.6rem', fontWeight: 800, color: '#0f172a' }}>Career Assistant</h1>
-        <p style={{ color: '#64748b', fontSize: '0.88rem', marginTop: '2px' }}>Your AI career guide, anytime.</p>
+        <p style={{ color: '#64748b', fontSize: '0.88rem', marginTop: '2px' }}>
+          Autonomous AI Career Coach with RAG skill framework, profile matching, and tool trace visibility.
+        </p>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '22px' }}>
-        <div className="cb-card" style={{ display: 'flex', flexDirection: 'column', height: '520px', padding: '16px' }}>
+        <div className="cb-card" style={{ display: 'flex', flexDirection: 'column', height: '560px', padding: '16px' }}>
           <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '14px', padding: '8px' }}>
-            {messages.map((m, idx) => (
-              <div
-                key={idx}
-                style={{
-                  alignSelf: m.sender === 'user' ? 'flex-end' : 'flex-start',
-                  maxWidth: '75%',
-                  padding: '12px 16px',
-                  borderRadius: m.sender === 'user' ? '14px 14px 2px 14px' : '14px 14px 14px 2px',
-                  background: m.sender === 'user' ? '#0d9488' : '#f1f5f9',
-                  color: m.sender === 'user' ? '#fff' : '#0f172a',
-                  fontSize: '0.88rem',
-                  lineHeight: 1.5,
-                }}
-              >
-                {m.text}
-              </div>
-            ))}
+            {messages.map((m, idx) => {
+              const hasTrace = Array.isArray(m.trace) && m.trace.length > 0
+              const isExpanded = !!expandedTraces[idx]
+
+              return (
+                <div
+                  key={idx}
+                  style={{
+                    alignSelf: m.sender === 'user' ? 'flex-end' : 'flex-start',
+                    maxWidth: m.sender === 'user' ? '75%' : '88%',
+                    padding: '12px 16px',
+                    borderRadius: m.sender === 'user' ? '14px 14px 2px 14px' : '14px 14px 14px 2px',
+                    background: m.sender === 'user' ? '#0d9488' : '#f1f5f9',
+                    color: m.sender === 'user' ? '#fff' : '#0f172a',
+                    fontSize: '0.88rem',
+                    lineHeight: 1.55,
+                    whiteSpace: 'pre-wrap',
+                  }}
+                >
+                  <div>{m.text}</div>
+
+                  {hasTrace && (
+                    <div style={{ marginTop: '10px', paddingTop: '8px', borderTop: '1px solid #cbd5e1' }}>
+                      <button
+                        type="button"
+                        onClick={() => toggleTrace(idx)}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          padding: 0,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          fontSize: '0.76rem',
+                          fontWeight: 700,
+                          color: '#0f766e',
+                        }}
+                      >
+                        <Wrench size={13} />
+                        <span>
+                          Agent Trace ({m.stepsUsed} tool {m.stepsUsed === 1 ? 'step' : 'steps'})
+                        </span>
+                        {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                      </button>
+
+                      {isExpanded && (
+                        <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                          {m.trace.map((t, tIdx) => {
+                            const badgeColors =
+                              t.type === 'plan'
+                                ? { bg: '#dbeafe', fg: '#1d4ed8' }
+                                : t.type === 'replan'
+                                  ? { bg: '#fef3c7', fg: '#b45309' }
+                                  : t.status === 'failed'
+                                    ? { bg: '#fee2e2', fg: '#b91c1c' }
+                                    : { bg: '#dcfce7', fg: '#15803d' }
+
+                            return (
+                              <div
+                                key={tIdx}
+                                style={{
+                                  background: '#ffffff',
+                                  border: '1px solid #e2e8f0',
+                                  borderRadius: '8px',
+                                  padding: '8px 10px',
+                                  fontSize: '0.76rem',
+                                  color: '#334155',
+                                }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '4px' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                    <span
+                                      style={{
+                                        padding: '2px 6px',
+                                        borderRadius: '4px',
+                                        fontWeight: 700,
+                                        textTransform: 'uppercase',
+                                        fontSize: '0.68rem',
+                                        background: badgeColors.bg,
+                                        color: badgeColors.fg,
+                                      }}
+                                    >
+                                      {t.type || 'exec'}
+                                    </span>
+                                    <strong style={{ color: '#0f172a' }}>{t.tool}</strong>
+                                  </div>
+                                  <span style={{ color: '#64748b', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                    {t.status === 'failed' && <AlertCircle size={12} color="#b91c1c" />}
+                                    {t.duration_ms ? `${Math.round(t.duration_ms)} ms` : ''}
+                                  </span>
+                                </div>
+                                {t.validated_args && Object.keys(t.validated_args).length > 0 && (
+                                  <div style={{ color: '#475569', fontFamily: 'monospace', fontSize: '0.72rem', marginBottom: '2px' }}>
+                                    args: {JSON.stringify(t.validated_args)}
+                                  </div>
+                                )}
+                                <div style={{ color: '#475569' }}>{t.result_summary}</div>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
             {loading && (
               <div style={{ alignSelf: 'flex-start', padding: '10px 14px', borderRadius: '12px', background: '#f1f5f9', color: '#64748b', fontSize: '0.82rem' }}>
-                Career Assistant is thinking...
+                Coach Agent is planning and running tools...
               </div>
             )}
           </div>
@@ -583,12 +707,23 @@ export function CareerAssistantChatPage() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') handleSend() }}
-              placeholder="Type your question..."
+              placeholder="Ask your Career Coach Agent..."
               style={{ flex: 1, padding: '10px 14px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.88rem', outline: 'none' }}
             />
             <button
               onClick={() => handleSend()}
-              style={{ padding: '10px 16px', borderRadius: '8px', background: '#0d9488', color: '#fff', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+              disabled={loading}
+              style={{
+                padding: '10px 16px',
+                borderRadius: '8px',
+                background: loading ? '#94a3b8' : '#0d9488',
+                color: '#fff',
+                border: 'none',
+                cursor: loading ? 'not-allowed' : 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
             >
               <Send size={16} />
             </button>
@@ -596,12 +731,13 @@ export function CareerAssistantChatPage() {
         </div>
 
         <div className="cb-card">
-          <h3 style={{ fontSize: '1rem', fontWeight: 700, color: '#0f172a', marginBottom: '14px' }}>Quick Actions</h3>
+          <h3 style={{ fontSize: '1rem', fontWeight: 700, color: '#0f172a', marginBottom: '14px' }}>Quick Prompts</h3>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
             {quickPrompts.map((p, idx) => (
               <button
                 key={idx}
                 onClick={() => handleSend(p)}
+                disabled={loading}
                 style={{
                   padding: '12px',
                   borderRadius: '8px',
@@ -611,7 +747,7 @@ export function CareerAssistantChatPage() {
                   fontSize: '0.84rem',
                   fontWeight: 600,
                   color: '#334155',
-                  cursor: 'pointer',
+                  cursor: loading ? 'not-allowed' : 'pointer',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',

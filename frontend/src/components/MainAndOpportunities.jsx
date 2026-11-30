@@ -264,67 +264,104 @@ export function MainDashboard({ onNavigate, studentName = 'Aditya' }) {
           </div>
         ) : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '18px' }}>
-            {liveJobs.slice(0, 6).map((job) => (
-              <div
-                key={job.job_id || job.id}
-                onClick={() => onNavigate('job-details', job)}
-                className="cb-card"
-                style={{ cursor: 'pointer', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}
-              >
-                <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '12px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                      <div style={{ width: '42px', height: '42px', borderRadius: '10px', background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: '1.1rem', color: '#0d9488' }}>
-                        {job.company ? job.company.charAt(0).toUpperCase() : 'J'}
+            {liveJobs.slice(0, 6).map((job) => {
+              const matchedCount = (job.matched_skills || []).length
+              const totalCount = job.required_count || (matchedCount + (job.missing_skills || []).length)
+              const trackValue = job.track || (job.job_type && job.job_type !== 'other' ? job.job_type : '')
+
+              return (
+                <div
+                  key={job.job_id || job.id}
+                  onClick={() => onNavigate('job-details', job)}
+                  className="cb-card"
+                  style={{ cursor: 'pointer', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}
+                >
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '12px', gap: '10px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                        <div style={{ width: '42px', height: '42px', borderRadius: '10px', background: '#f8fafc', border: '1px solid #cbd5e1', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: '1.1rem', color: '#0d9488' }}>
+                          {job.company ? job.company.charAt(0).toUpperCase() : 'J'}
+                        </div>
+                        <div>
+                          <h4 style={{ fontSize: '1rem', fontWeight: 700, color: '#0f172a', margin: '0 0 2px 0', lineHeight: 1.3 }}>
+                            {job.title || 'Untitled Opportunity'}
+                          </h4>
+                          <p style={{ fontSize: '0.82rem', margin: '2px 0 0 0' }}>
+                            <strong style={{ color: '#0f172a', fontWeight: 700 }}>{job.company || 'Direct Employer'}</strong>
+                            <span style={{ color: '#334155', fontWeight: 600 }}> • {job.location || 'India (Remote)'}</span>
+                          </p>
+                        </div>
                       </div>
-                      <div>
-                        <h4 style={{ fontSize: '1rem', fontWeight: 700, color: '#0f172a', margin: 0 }}>{job.title}</h4>
-                        <p style={{ fontSize: '0.82rem', color: '#64748b', margin: '2px 0 0 0' }}>{job.company} • {job.location || 'India (Remote)'}</p>
+
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px', flexShrink: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          {job.low_confidence && (
+                            <span style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              padding: '2px 8px',
+                              borderRadius: '999px',
+                              background: '#fef3c7',
+                              color: '#92400e',
+                              border: '1px solid #fde68a',
+                              fontSize: '0.72rem',
+                              fontWeight: 700,
+                              whiteSpace: 'nowrap',
+                            }}>
+                              Limited info
+                            </span>
+                          )}
+                          <span style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            padding: '4px 10px',
+                            borderRadius: '999px',
+                            background: '#ccfbf1',
+                            color: '#0f766e',
+                            fontSize: '0.78rem',
+                            fontWeight: 700,
+                            whiteSpace: 'nowrap',
+                          }}>
+                            {Math.round(job.match_score || 0)}% Match
+                          </span>
+                        </div>
+                        <span style={{ fontSize: '0.74rem', color: '#334155', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                          Matched {matchedCount} of {totalCount} skills
+                        </span>
                       </div>
                     </div>
 
-                    <span style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      padding: '4px 10px',
-                      borderRadius: '999px',
-                      background: '#ccfbf1',
-                      color: '#0f766e',
-                      fontSize: '0.78rem',
-                      fontWeight: 700,
-                    }}>
-                      {Math.round(job.match_score || 80)}% Match
-                    </span>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', margin: '14px 0' }}>
+                      {(job.matched_skills || []).map((s, idx) => (
+                        <span key={idx} style={{ background: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', fontSize: '0.74rem', padding: '2px 8px', borderRadius: '4px', fontWeight: 600 }}>
+                          ✓ {s}
+                        </span>
+                      ))}
+                      {(job.missing_skills || []).slice(0, 3).map((s, idx) => (
+                        <span key={idx} style={{ background: '#f1f5f9', color: '#475569', fontSize: '0.74rem', padding: '2px 8px', borderRadius: '4px', fontWeight: 500 }}>
+                          Gap: {s}
+                        </span>
+                      ))}
+                    </div>
                   </div>
 
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', margin: '14px 0' }}>
-                    {(job.matched_skills || ['Python', 'SQL']).map((s, idx) => (
-                      <span key={idx} style={{ background: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', fontSize: '0.74rem', padding: '2px 8px', borderRadius: '4px', fontWeight: 600 }}>
-                        ✓ {s}
-                      </span>
-                    ))}
-                    {(job.missing_skills || []).slice(0, 3).map((s, idx) => (
-                      <span key={idx} style={{ background: '#f1f5f9', color: '#64748b', fontSize: '0.74rem', padding: '2px 8px', borderRadius: '4px' }}>
-                        Gap: {s}
-                      </span>
-                    ))}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '12px', borderTop: '1px solid #e2e8f0', fontSize: '0.76rem', color: '#475569' }}>
+                    {trackValue ? (
+                      <span>Track: <strong style={{ color: '#0f172a' }}>{trackValue}</strong></span>
+                    ) : <span />}
+                    <a
+                      href={job.apply_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      style={{ color: '#0d9488', display: 'flex', alignItems: 'center', gap: '4px', textDecoration: 'none', fontWeight: 600 }}
+                    >
+                      Direct Apply <ExternalLink size={12} />
+                    </a>
                   </div>
                 </div>
-
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '12px', borderTop: '1px solid #f1f5f9', fontSize: '0.76rem', color: '#94a3b8' }}>
-                  <span>Track: <strong style={{ color: '#0f172a' }}>{job.job_type || 'Internship'}</strong></span>
-                  <a
-                    href={job.apply_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    onClick={(e) => e.stopPropagation()}
-                    style={{ color: '#0d9488', display: 'flex', alignItems: 'center', gap: '4px', textDecoration: 'none', fontWeight: 600 }}
-                  >
-                    Direct Apply <ExternalLink size={12} />
-                  </a>
-                </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </div>
@@ -403,59 +440,96 @@ export function JobOpportunitiesPage({ onSelectJob }) {
         </div>
       ) : (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '18px' }}>
-          {filtered.map((job) => (
-            <div
-              key={job.job_id || job.id}
-              onClick={() => onSelectJob(job)}
-              className="cb-card"
-              style={{ cursor: 'pointer', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}
-            >
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '12px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                    <div style={{ width: '44px', height: '44px', borderRadius: '10px', background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: '1.2rem', color: '#0d9488' }}>
-                      {job.company ? job.company.charAt(0).toUpperCase() : 'J'}
+          {filtered.map((job) => {
+            const matchedCount = (job.matched_skills || []).length
+            const totalCount = job.required_count || (matchedCount + (job.missing_skills || []).length)
+            const trackValue = job.track || (job.job_type && job.job_type !== 'other' ? job.job_type : '')
+
+            return (
+              <div
+                key={job.job_id || job.id}
+                onClick={() => onSelectJob(job)}
+                className="cb-card"
+                style={{ cursor: 'pointer', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}
+              >
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '12px', gap: '10px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                      <div style={{ width: '44px', height: '44px', borderRadius: '10px', background: '#f8fafc', border: '1px solid #cbd5e1', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: '1.2rem', color: '#0d9488' }}>
+                        {job.company ? job.company.charAt(0).toUpperCase() : 'J'}
+                      </div>
+                      <div>
+                        <h3 style={{ fontSize: '1.05rem', fontWeight: 700, color: '#0f172a', margin: '0 0 2px 0', lineHeight: 1.3 }}>
+                          {job.title || 'Untitled Opportunity'}
+                        </h3>
+                        <p style={{ fontSize: '0.84rem', margin: '2px 0 0 0' }}>
+                          <strong style={{ color: '#0f172a', fontWeight: 700 }}>{job.company || 'Direct Employer'}</strong>
+                          <span style={{ color: '#334155', fontWeight: 600 }}> • {job.location || 'India'}</span>
+                        </p>
+                      </div>
                     </div>
-                    <div>
-                      <h3 style={{ fontSize: '1.05rem', fontWeight: 700, color: '#0f172a' }}>{job.title}</h3>
-                      <p style={{ fontSize: '0.84rem', color: '#64748b', margin: '2px 0 0 0' }}>{job.company} • {job.location || 'India'}</p>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px', flexShrink: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        {job.low_confidence && (
+                          <span style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            padding: '2px 8px',
+                            borderRadius: '999px',
+                            background: '#fef3c7',
+                            color: '#92400e',
+                            border: '1px solid #fde68a',
+                            fontSize: '0.72rem',
+                            fontWeight: 700,
+                            whiteSpace: 'nowrap',
+                          }}>
+                            Limited info
+                          </span>
+                        )}
+                        <span style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          padding: '4px 10px',
+                          borderRadius: '999px',
+                          background: '#ccfbf1',
+                          color: '#0f766e',
+                          fontSize: '0.78rem',
+                          fontWeight: 700,
+                          whiteSpace: 'nowrap',
+                        }}>
+                          {Math.round(job.match_score || 0)}% Match
+                        </span>
+                      </div>
+                      <span style={{ fontSize: '0.74rem', color: '#334155', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                        Matched {matchedCount} of {totalCount} skills
+                      </span>
                     </div>
                   </div>
 
-                  <span style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    padding: '4px 10px',
-                    borderRadius: '999px',
-                    background: '#ccfbf1',
-                    color: '#0f766e',
-                    fontSize: '0.78rem',
-                    fontWeight: 700,
-                  }}>
-                    {Math.round(job.match_score || 80)}% Match
-                  </span>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', margin: '14px 0' }}>
+                    {(job.matched_skills || []).map((s, idx) => (
+                      <span key={idx} style={{ background: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', fontSize: '0.75rem', padding: '3px 9px', borderRadius: '4px', fontWeight: 600 }}>
+                        ✓ {s}
+                      </span>
+                    ))}
+                    {(job.missing_skills || []).slice(0, 3).map((s, idx) => (
+                      <span key={idx} style={{ background: '#f1f5f9', color: '#475569', fontSize: '0.75rem', padding: '3px 9px', borderRadius: '4px', fontWeight: 500 }}>
+                        Gap: {s}
+                      </span>
+                    ))}
+                  </div>
                 </div>
 
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', margin: '14px 0' }}>
-                  {(job.matched_skills || []).map((s, idx) => (
-                    <span key={idx} style={{ background: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', fontSize: '0.75rem', padding: '3px 9px', borderRadius: '4px', fontWeight: 600 }}>
-                      ✓ {s}
-                    </span>
-                  ))}
-                  {(job.missing_skills || []).slice(0, 3).map((s, idx) => (
-                    <span key={idx} style={{ background: '#f1f5f9', color: '#64748b', fontSize: '0.75rem', padding: '3px 9px', borderRadius: '4px' }}>
-                      Gap: {s}
-                    </span>
-                  ))}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '14px', borderTop: '1px solid #e2e8f0', fontSize: '0.78rem', color: '#475569' }}>
+                  {trackValue ? (
+                    <span>Track: <strong style={{ color: '#0f172a' }}>{trackValue}</strong></span>
+                  ) : <span />}
+                  <Bookmark size={16} color="#64748b" />
                 </div>
               </div>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '14px', borderTop: '1px solid #f1f5f9', fontSize: '0.78rem', color: '#94a3b8' }}>
-                <span>Type: <strong style={{ color: '#0f172a' }}>{job.job_type || 'Internship'}</strong></span>
-                <Bookmark size={16} color="#94a3b8" />
-              </div>
-            </div>
-          ))}
+            )
+          })}
         </div>
       )}
     </div>

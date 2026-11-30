@@ -64,6 +64,8 @@ class RecommendedOpportunity(BaseModel):
     related_gap_skills: dict[str, list[str]] = Field(default_factory=dict)
     reason: str
     formula_version: str
+    required_count: int = 0
+    low_confidence: bool = False
 
 
 class SyncResult(BaseModel):

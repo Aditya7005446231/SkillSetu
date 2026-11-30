@@ -25,10 +25,13 @@ Execute these sequentially against your Supabase or PostgreSQL database via the 
 6. **`005_learning_progress.sql`**
    - Creates `student_learning_progress` table tracking per-skill milestones (`not_started`, `in_progress`, `completed`) and verification evidence.
 
+7. **`006_agent_runs.sql`**
+   - Creates `agent_runs` table logging all AI agent executions (goal, tools invoked, step counts, duration, success status, and error traces) for admin metrics.
+
 ## How to Apply
 
 In the Supabase Dashboard:
 1. Navigate to **SQL Editor**.
-2. Open each file from `000` through `005` in order.
+2. Open each file from `000` through `006` in order.
 3. Click **Run** for each migration.
 4. Verify table existence by running `python backend/verify_db.py`.

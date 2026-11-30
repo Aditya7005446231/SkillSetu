@@ -111,3 +111,26 @@ export async function sendChatMessage(message, profile = {}) {
   const response = await api.post('/api/chat-local', payload)
   return response.data
 }
+
+export async function runCoachAgent(goal) {
+  const {
+    data: { session },
+    error,
+  } = await supabase.auth.getSession()
+
+  if (error) throw error
+  if (!session?.access_token) {
+    throw new Error('You must be signed in to run the AI Career Coach.')
+  }
+
+  const response = await api.post(
+    '/api/agent/run',
+    { goal },
+    {
+      headers: {
+        Authorization: `Bearer ${session.access_token}`,
+      },
+    },
+  )
+  return response.data
+}
