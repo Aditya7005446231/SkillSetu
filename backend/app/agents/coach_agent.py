@@ -18,6 +18,7 @@ from groq import Groq
 from pydantic import BaseModel, Field
 from supabase import Client
 
+from ..config import settings
 from ..services.candidate_state_persistence import get_student_preferences
 from ..services.learning_roadmap import build_learning_roadmaps
 from ..services.opportunity_matching import recommend_opportunities
@@ -27,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 MAX_STEPS = 8
 MAX_TOOL_OUTPUT_CHARS = 1500
-DEFAULT_GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+DEFAULT_GROQ_MODEL = os.getenv("GROQ_MODEL") or settings.groq_model
 
 
 # ============================================================================
@@ -347,10 +348,13 @@ def tool_build_roadmap(
     groq_client: Groq | None = None,
 ) -> str:
     """Tool 5: Formulate gap-closure learning roadmap."""
-    # Check if job has 0 skill gaps
+    # Check if job has 0 skill gaps (single lookup)
+    gap_info: dict[str, Any] | None = None
     if args.job_id and client:
         gap_info = json.loads(tool_get_skill_gaps(GetSkillGapsArgs(job_id=args.job_id), student_id, client))
-        if gap_info.get("status") == "job has 0 skill gaps":
+        if gap_info.get("error"):
+            return json.dumps({"status": "error", "message": gap_info["error"], "roadmaps": []})
+        if gap_info.get("status") == "job has 0 skill gaps" or not gap_info.get("missing_skills"):
             return json.dumps({
                 "status": "job has 0 skill gaps",
                 "message": "job has 0 skill gaps. No learning roadmap needed.",
@@ -368,17 +372,13 @@ def tool_build_roadmap(
 
     # Prepare match objects for build_learning_roadmaps
     matches = []
-    if args.job_id and client:
-        gap_info = json.loads(tool_get_skill_gaps(GetSkillGapsArgs(job_id=args.job_id), student_id, client))
-        missing = gap_info.get("missing_skills", [])
-        if not missing:
-            return json.dumps({"status": "job has 0 skill gaps", "message": "job has 0 skill gaps", "roadmaps": []})
+    if args.job_id and gap_info is not None:
         matches.append({
             "job_id": args.job_id,
             "title": gap_info.get("title", "Target Role"),
             "company": "Target Company",
             "match_score": 75,
-            "missing_skills": missing,
+            "missing_skills": gap_info.get("missing_skills", []),
         })
     elif args.skills:
         if not args.skills:
@@ -592,7 +592,17 @@ Planning & Execution Guidelines:
 """
 
 
+def _is_model_unavailable_error(exc: Exception | str) -> bool:
+    msg = str(exc).lower()
+    return any(
+        term in msg
+        for term in ["model_not_found", "model_decommissioned", "decommissioned", "does not exist", "404"]
+    )
+
+
 def _is_retryable_error(exc: Exception) -> bool:
+    if _is_model_unavailable_error(exc):
+        return False
     msg = str(exc).lower()
     return any(term in msg for term in ["rate_limit", "429", "connection", "timeout", "timed out", "econnreset"])
 
@@ -643,25 +653,31 @@ def run_coach_agent(
     client: Client | None,
     groq_client: Groq | None = None,
     model: str | None = None,
+    history: list[dict[str, str]] | None = None,
 ) -> CoachAgentResponse:
     """
     Execute the autonomous tool-calling loop for the coach agent.
     - Uses native Groq tool calling (tools=[...], tool_choice="auto").
     - Enforces MAX_STEPS = 8.
-    - 30s timeout per call, one retry on rate-limit/network error.
+    - 30s timeout per call, up to 3 tries on rate-limit/network error.
     - Strictly read-only DB access via ReadOnlyClientProxy.
     - Returns CoachAgentResponse with answer, trace, steps_used, and success.
     """
     run_start_time = time.perf_counter()
     read_only_client = ReadOnlyClientProxy(client) if client else None
     llm = groq_client or Groq(api_key=os.getenv("GROQ_API_KEY"))
-    model_name = model or DEFAULT_GROQ_MODEL
+    model_name = model or os.getenv("GROQ_MODEL") or DEFAULT_GROQ_MODEL
     groq_tools = build_groq_tools()
 
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": SYSTEM_PROMPT.strip()},
-        {"role": "user", "content": goal.strip()},
     ]
+    for item in (history or [])[-6:]:
+        role = item.get("role")
+        content = (item.get("content") or "").strip()
+        if role in ("user", "assistant") and content:
+            messages.append({"role": role, "content": content})
+    messages.append({"role": "user", "content": goal.strip()})
 
     trace: list[AgentTraceStep] = []
     step_count = 0
@@ -691,11 +707,16 @@ def run_coach_agent(
         if not llm_response:
             err_msg = f"LLM communication error: {last_error}"
             is_rate_limit = last_error is not None and _is_rate_limit_error(last_error)
-            user_answer = (
-                "Agent could not complete request: Groq API rate limit (429) exceeded after 3 retries. Please try again shortly."
-                if is_rate_limit
-                else f"Agent could not complete request due to an LLM error: {last_error}"
-            )
+            is_unavailable = last_error is not None and _is_model_unavailable_error(last_error)
+            if is_unavailable:
+                user_answer = (
+                    f"Configured Groq model '{model_name}' is unavailable or decommissioned. "
+                    f"Update GROQ_MODEL in backend/.env. Details: {last_error}"
+                )
+            elif is_rate_limit:
+                user_answer = "Agent could not complete request: Groq API rate limit (429) exceeded after 3 retries. Please try again shortly."
+            else:
+                user_answer = f"Agent could not complete request due to an LLM error: {last_error}"
             trace.append(
                 AgentTraceStep(
                     step=step_count + 1,

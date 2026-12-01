@@ -1,7 +1,12 @@
 """Pydantic schemas for the Coach Agent and /api/agent/run."""
 
-from typing import Any
+from typing import Any, Literal
 from pydantic import BaseModel, Field
+
+
+class AgentHistoryMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
 
 
 class AgentTraceStep(BaseModel):
@@ -23,6 +28,7 @@ class AgentRunRequest(BaseModel):
     )
     resume_text: str | None = None
     preferences: dict[str, Any] | None = None
+    history: list[AgentHistoryMessage] | None = None
 
 
 class AgentRunResponse(BaseModel):

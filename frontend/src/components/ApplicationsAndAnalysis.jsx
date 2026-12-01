@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getLearningRoadmap, saveLearningProgress } from '../services/opportunities'
+import { RoadmapSkeleton } from './Loaders'
 
 const skillProgressKey = (skillName) => skillName.trim().toLowerCase()
 
@@ -485,7 +486,7 @@ export function LearningRoadmapPage() {
       </div>
 
       {loading ? (
-        <div className="cb-card" role="status">Building your roadmap from current recommendations…</div>
+        <RoadmapSkeleton />
       ) : error ? (
         <div className="cb-card" role="alert" style={{ color: '#b91c1c' }}>
           <p>{error}</p>

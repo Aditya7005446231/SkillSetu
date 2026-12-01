@@ -13,7 +13,7 @@ from pathlib import Path
 import sys
 
 # Add backend to path
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.services.opportunity_matching import (
     calculate_skill_match,
@@ -23,7 +23,7 @@ from app.services.opportunity_matching import (
 )
 from app.services.skill_framework_rag import get_related_skills
 
-REPORT_PATH = Path(__file__).resolve().parents[1] / "docs" / "fairness_report.md"
+REPORT_PATH = Path(__file__).resolve().parents[2] / "docs" / "fairness_report.md"
 
 SHARED_SKILLS = [
     "Python",

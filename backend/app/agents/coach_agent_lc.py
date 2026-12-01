@@ -30,6 +30,7 @@ from .coach_agent import (
     AgentTraceStep,
     CoachAgentResponse,
     ReadOnlyClientProxy,
+    _is_model_unavailable_error,
     _is_rate_limit_error,
     _is_retryable_error,
     _retry_delay_seconds,
@@ -241,6 +242,7 @@ def run_coach_agent_lc(
     chat_model: BaseChatModel | None = None,
     groq_client: Groq | None = None,
     model: str | None = None,
+    history: list[dict[str, str]] | None = None,
 ) -> CoachAgentResponse:
     """
     Execute the LangChain/LangGraph ReAct coach agent.
@@ -252,9 +254,10 @@ def run_coach_agent_lc(
     run_start_time = time.perf_counter()
     read_only_client = ReadOnlyClientProxy(client) if client else None
     raw_groq = groq_client or Groq(api_key=os.getenv("GROQ_API_KEY") or "missing-key")
+    model_name = model or os.getenv("GROQ_MODEL") or DEFAULT_GROQ_MODEL
 
     llm: BaseChatModel = chat_model or ChatGroq(
-        model=model or DEFAULT_GROQ_MODEL,
+        model=model_name,
         api_key=os.getenv("GROQ_API_KEY"),
         request_timeout=30.0,
         max_retries=0,
@@ -274,17 +277,26 @@ def run_coach_agent_lc(
         system_prompt=SYSTEM_PROMPT_LC,
     )
 
+    prior_messages: list[dict[str, str]] = []
+    for item in (history or [])[-6:]:
+        role = item.get("role")
+        content = (item.get("content") or "").strip()
+        if role in ("user", "assistant") and content:
+            prior_messages.append({"role": role, "content": content})
+    history_len = len(prior_messages)
+
     messages_out: list[Any] = []
     reached_cap = False
     llm_error: str | None = None
     rate_limited = False
+    model_unavailable = False
 
     for attempt in range(3):
         try:
             graph_input = (
                 {"messages": messages_out}
                 if messages_out
-                else {"messages": [{"role": "user", "content": goal.strip()}]}
+                else {"messages": [*prior_messages, {"role": "user", "content": goal.strip()}]}
             )
             # Stream updates so partial messages are preserved even if GraphRecursionError or 429 fires.
             for chunk in graph.stream(
@@ -296,6 +308,7 @@ def run_coach_agent_lc(
                     messages_out = chunk["messages"]
             llm_error = None
             rate_limited = False
+            model_unavailable = False
             break
         except GraphRecursionError:
             reached_cap = True
@@ -305,20 +318,26 @@ def run_coach_agent_lc(
         except Exception as exc:
             llm_error = str(exc)
             rate_limited = _is_rate_limit_error(exc)
+            model_unavailable = _is_model_unavailable_error(exc)
             logger.warning("LangGraph coach agent failed (attempt %d/3): %s", attempt + 1, exc)
             if attempt < 2 and _is_retryable_error(exc):
                 time.sleep(_retry_delay_seconds(exc, attempt))
                 continue
             break
 
-    trace, step_count, final_answer = _build_trace_from_messages(messages_out, exec_records)
+    current_turn_messages = messages_out[history_len:] if len(messages_out) > history_len else messages_out
+    trace, step_count, final_answer = _build_trace_from_messages(current_turn_messages, exec_records)
 
     if llm_error:
-        user_answer = (
-            "Agent could not complete request: Groq API rate limit (429) exceeded after 3 retries. Please try again shortly."
-            if rate_limited
-            else f"Agent could not complete request due to an LLM error: {llm_error}"
-        )
+        if model_unavailable:
+            user_answer = (
+                f"Configured Groq model '{model_name}' is unavailable or decommissioned. "
+                f"Update GROQ_MODEL in backend/.env. Details: {llm_error}"
+            )
+        elif rate_limited:
+            user_answer = "Agent could not complete request: Groq API rate limit (429) exceeded after 3 retries. Please try again shortly."
+        else:
+            user_answer = f"Agent could not complete request due to an LLM error: {llm_error}"
         trace.append(
             AgentTraceStep(
                 step=step_count + 1,

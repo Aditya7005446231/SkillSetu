@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 # Add project root to sys.path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from backend.app.database import get_service_client
 from backend.app.schemas.opportunity import RawOpportunity

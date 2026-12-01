@@ -18,6 +18,7 @@ import {
   Bookmark,
   ExternalLink
 } from 'lucide-react'
+import { CardSkeletonGrid } from './Loaders'
 import { analyzeResume } from '../services/resume'
 import { getRecommendedOpportunities } from '../services/opportunities'
 
@@ -254,10 +255,7 @@ export function MainDashboard({ onNavigate, studentName = 'Aditya' }) {
         </div>
 
         {loadingJobs ? (
-          <div style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
-            <LoaderCircle className="spin" size={24} style={{ margin: '0 auto 8px' }} />
-            <p>Fetching real-time job matches from database...</p>
-          </div>
+          <CardSkeletonGrid count={4} />
         ) : liveJobs.length === 0 ? (
           <div className="cb-card" style={{ textAlign: 'center', padding: '36px' }}>
             <p style={{ color: '#64748b', margin: 0 }}>No active jobs found. Try syncing opportunities or clearing filters.</p>
@@ -430,10 +428,7 @@ export function JobOpportunitiesPage({ onSelectJob }) {
       </div>
 
       {loading ? (
-        <div style={{ textAlign: 'center', padding: '40px' }}>
-          <LoaderCircle className="spin" size={24} style={{ margin: '0 auto 8px' }} />
-          <p>Loading active job listings...</p>
-        </div>
+        <CardSkeletonGrid count={6} />
       ) : filtered.length === 0 ? (
         <div className="cb-card" style={{ textAlign: 'center', padding: '36px', color: '#64748b' }}>
           No opportunities match this filter.

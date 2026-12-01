@@ -21,7 +21,10 @@ import {
   Wrench,
   AlertCircle
 } from 'lucide-react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import { runCoachAgent } from '../services/opportunities'
+import { AgentThinkingLoader } from './Loaders'
 import { saveManualProfile } from '../services/resume'
 
 export function ProfileSettingsPage({ studentName = 'Aditya Raj Rai' }) {
@@ -537,13 +540,21 @@ export function CareerAssistantChatPage() {
     const query = (textToSend || input).trim()
     if (!query || loading) return
 
+    const history = messages
+      .slice(1)
+      .slice(-6)
+      .map((m) => ({
+        role: m.sender === 'user' ? 'user' : 'assistant',
+        content: m.text,
+      }))
+
     const newMsgs = [...messages, { sender: 'user', text: query }]
     setMessages(newMsgs)
     setInput('')
     setLoading(true)
 
     try {
-      const res = await runCoachAgent(query)
+      const res = await runCoachAgent(query, history)
       setMessages([
         ...newMsgs,
         {
@@ -598,14 +609,19 @@ export function CareerAssistantChatPage() {
                     maxWidth: m.sender === 'user' ? '75%' : '88%',
                     padding: '12px 16px',
                     borderRadius: m.sender === 'user' ? '14px 14px 2px 14px' : '14px 14px 14px 2px',
-                    background: m.sender === 'user' ? '#0d9488' : '#f1f5f9',
-                    color: m.sender === 'user' ? '#fff' : '#0f172a',
+                    background: m.sender === 'user' ? 'var(--cb-teal)' : 'var(--cb-chat-bot-bg)',
+                    color: m.sender === 'user' ? '#fff' : 'var(--cb-chat-bot-fg)',
                     fontSize: '0.88rem',
                     lineHeight: 1.55,
-                    whiteSpace: 'pre-wrap',
                   }}
                 >
-                  <div>{m.text}</div>
+                  {m.sender === 'user' ? (
+                    <div style={{ whiteSpace: 'pre-wrap' }}>{m.text}</div>
+                  ) : (
+                    <div className="cb-markdown">
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.text}</ReactMarkdown>
+                    </div>
+                  )}
 
                   {hasTrace && (
                     <div style={{ marginTop: '10px', paddingTop: '8px', borderTop: '1px solid #cbd5e1' }}>
@@ -694,11 +710,7 @@ export function CareerAssistantChatPage() {
                 </div>
               )
             })}
-            {loading && (
-              <div style={{ alignSelf: 'flex-start', padding: '10px 14px', borderRadius: '12px', background: '#f1f5f9', color: '#64748b', fontSize: '0.82rem' }}>
-                Coach Agent is planning and running tools...
-              </div>
-            )}
+            {loading && <AgentThinkingLoader />}
           </div>
 
           <div style={{ display: 'flex', gap: '8px', paddingTop: '12px', borderTop: '1px solid #e2e8f0' }}>
@@ -716,7 +728,7 @@ export function CareerAssistantChatPage() {
               style={{
                 padding: '10px 16px',
                 borderRadius: '8px',
-                background: loading ? '#94a3b8' : '#0d9488',
+                background: loading ? 'var(--cb-text-light)' : 'var(--cb-teal)',
                 color: '#fff',
                 border: 'none',
                 cursor: loading ? 'not-allowed' : 'pointer',

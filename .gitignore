@@ -22,3 +22,6 @@ htmlcov/
 .idea/
 .DS_Store
 Thumbs.db
+
+sample_project/
+sample_project.zip

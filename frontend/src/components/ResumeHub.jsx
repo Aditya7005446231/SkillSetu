@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { FileText, CheckCircle2, Plus, Sparkles, Layers, ArrowRight } from 'lucide-react'
 import { getStudentResumes, activateResume } from '../services/resume'
+import { InlineLoader } from './Loaders'
 
 function ResumeHub({ onResumeSwitched, onOpenManualModal, onOpenUploadModal }) {
   const [resumes, setResumes] = useState([])
@@ -86,7 +87,7 @@ function ResumeHub({ onResumeSwitched, onOpenManualModal, onOpenUploadModal }) {
       </div>
 
       {loading ? (
-        <p style={{ color: '#64748b', fontSize: '0.85rem' }}>Loading saved resumes...</p>
+        <InlineLoader label="Loading saved resumes..." />
       ) : resumes.length === 0 ? (
         <div style={{
           background: '#0a0f1d',

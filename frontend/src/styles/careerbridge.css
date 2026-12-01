@@ -1,13 +1,13 @@
 @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap');
 
 :root {
-  --cb-navy: #0e1e38;
-  --cb-navy-dark: #091325;
-  --cb-navy-light: #162a4d;
-  --cb-teal: #0d9488;
-  --cb-teal-hover: #0f766e;
-  --cb-teal-light: #ccfbf1;
-  --cb-teal-bg: #f0fdfa;
+  --cb-navy: #0f111a;
+  --cb-navy-dark: #090b12;
+  --cb-navy-light: #1a1f33;
+  --cb-teal: #4f46e5;
+  --cb-teal-hover: #4338ca;
+  --cb-teal-light: #e0e7ff;
+  --cb-teal-bg: #eef2ff;
   --cb-green: #10b981;
   --cb-green-light: #d1fae5;
   --cb-blue: #2563eb;
@@ -17,24 +17,42 @@
   --cb-rose: #f43f5e;
   --cb-rose-light: #ffe4e6;
   
-  --cb-bg: #f8fafc;
+  --cb-bg: #f6f7fb;
   --cb-surface: #ffffff;
-  --cb-border: #e2e8f0;
-  --cb-border-subtle: #f1f5f9;
+  --cb-border: #e5e7eb;
+  --cb-border-subtle: #f1f3f9;
   
-  --cb-text-main: #0f172a;
-  --cb-text-muted: #64748b;
-  --cb-text-light: #94a3b8;
+  --cb-text-main: #111827;
+  --cb-text-muted: #4b5563;
+  --cb-text-light: #9ca3af;
+  --cb-chat-bot-bg: #f1f5f9;
+  --cb-chat-bot-fg: #0f172a;
   
-  --cb-shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
-  --cb-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.07), 0 2px 4px -2px rgb(0 0 0 / 0.07);
-  --cb-shadow-md: 0 10px 15px -3px rgb(0 0 0 / 0.08), 0 4px 6px -4px rgb(0 0 0 / 0.08);
-  --cb-shadow-lg: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
+  --cb-shadow-sm: 0 1px 2px 0 rgb(15 17 26 / 0.05);
+  --cb-shadow: 0 4px 10px -2px rgb(15 17 26 / 0.07), 0 2px 4px -2px rgb(15 17 26 / 0.05);
+  --cb-shadow-md: 0 10px 20px -4px rgb(15 17 26 / 0.1), 0 4px 8px -4px rgb(15 17 26 / 0.06);
+  --cb-shadow-lg: 0 20px 28px -6px rgb(15 17 26 / 0.14), 0 8px 12px -6px rgb(15 17 26 / 0.08);
   
   --cb-radius-sm: 6px;
   --cb-radius: 10px;
   --cb-radius-lg: 14px;
   --cb-radius-xl: 20px;
+}
+
+body.dark-mode {
+  --cb-bg: #0b0f19;
+  --cb-surface: #131826;
+  --cb-border: #232b3e;
+  --cb-border-subtle: #1a2234;
+  --cb-text-main: #f3f4f6;
+  --cb-text-muted: #9ca3af;
+  --cb-text-light: #6b7280;
+  --cb-teal: #6366f1;
+  --cb-teal-hover: #818cf8;
+  --cb-teal-light: rgba(99, 102, 241, 0.18);
+  --cb-teal-bg: rgba(99, 102, 241, 0.12);
+  --cb-chat-bot-bg: #1e2536;
+  --cb-chat-bot-fg: #f3f4f6;
 }
 
 * {
@@ -444,4 +462,189 @@ body {
   .cb-page-container {
     padding: 16px;
   }
+}
+
+/* Dark mode polish for inline-styled headings/inputs */
+body.dark-mode h1,
+body.dark-mode h2,
+body.dark-mode h3 {
+  color: var(--cb-text-main) !important;
+}
+
+body.dark-mode input,
+body.dark-mode select,
+body.dark-mode textarea {
+  background-color: var(--cb-bg);
+  color: var(--cb-text-main);
+  border-color: var(--cb-border);
+}
+
+/* Spin & Proper Loaders */
+@keyframes cb-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.spin {
+  animation: cb-spin 0.85s linear infinite;
+}
+
+@keyframes cb-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+@keyframes cb-bounce-dot {
+  0%, 80%, 100% { transform: scale(0.6); opacity: 0.4; }
+  40% { transform: scale(1); opacity: 1; }
+}
+
+.cb-inline-loader {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  border-radius: var(--cb-radius);
+  background: var(--cb-teal-bg);
+  color: var(--cb-teal);
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.cb-skeleton-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 18px;
+}
+
+.cb-skeleton-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.cb-skeleton-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cb-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.cb-skeleton-chips {
+  display: flex;
+  gap: 8px;
+}
+
+.cb-skeleton {
+  border-radius: 8px;
+  background: linear-gradient(
+    90deg,
+    var(--cb-border-subtle) 25%,
+    var(--cb-border) 50%,
+    var(--cb-border-subtle) 75%
+  );
+  background-size: 200% 100%;
+  animation: cb-shimmer 1.4s ease-in-out infinite;
+}
+
+.cb-skeleton-title { height: 20px; width: 55%; }
+.cb-skeleton-pill { height: 24px; width: 72px; border-radius: 999px; }
+.cb-skeleton-sub { height: 14px; width: 40%; }
+.cb-skeleton-chip { height: 22px; width: 68px; border-radius: 6px; }
+.cb-skeleton-bar { height: 10px; width: 100%; border-radius: 999px; }
+
+.cb-agent-loader {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 16px;
+  border-radius: 14px 14px 14px 2px;
+  background: var(--cb-teal-bg);
+  border: 1px solid var(--cb-teal-light);
+  color: var(--cb-teal);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.cb-agent-loader-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: cb-spin 2.4s linear infinite;
+}
+
+.cb-agent-loader-body {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cb-typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cb-typing-dots span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cb-teal);
+  animation: cb-bounce-dot 1.2s infinite ease-in-out;
+}
+
+.cb-typing-dots span:nth-child(2) { animation-delay: 0.15s; }
+.cb-typing-dots span:nth-child(3) { animation-delay: 0.3s; }
+
+@media (max-width: 768px) {
+  .cb-skeleton-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Markdown rendering inside Career Assistant */
+.cb-markdown {
+  overflow-x: auto;
+}
+.cb-markdown p {
+  margin: 0 0 8px 0;
+}
+.cb-markdown p:last-child {
+  margin-bottom: 0;
+}
+.cb-markdown ul,
+.cb-markdown ol {
+  margin: 6px 0 8px 18px;
+  padding: 0;
+}
+.cb-markdown li {
+  margin-bottom: 4px;
+}
+.cb-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 10px 0;
+  font-size: 0.82rem;
+}
+.cb-markdown th,
+.cb-markdown td {
+  border: 1px solid var(--cb-border);
+  padding: 6px 8px;
+  text-align: left;
+}
+.cb-markdown th {
+  background: var(--cb-teal-bg);
+  font-weight: 700;
+}
+.cb-markdown code {
+  background: rgba(99, 102, 241, 0.12);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 0.82em;
 }

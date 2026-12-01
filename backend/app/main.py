@@ -702,22 +702,13 @@ async def get_saved_matches_endpoint(
 
 @app.get("/api/learning-roadmap")
 def get_learning_roadmap_endpoint(
+    job_id: str | None = Query(default=None),
     auth=Depends(get_current_user),
 ):
     """Return deterministic target-job and shared-core learning roadmaps."""
     user, authenticated_client = auth
     student_id = str(user.id)
     try:
-        preferences = get_student_preferences(authenticated_client, student_id)
-        recommendations = recommend_opportunities(
-            authenticated_client,
-            student_id,
-            location=preferences.get("preferred_location") or None,
-            job_type=preferences.get("preferred_job_type") or None,
-            remote=bool(preferences.get("remote_only", False)),
-            minimum_score=float(preferences.get("minimum_score") or 0),
-            limit=5,
-        )
         skill_rows = (
             authenticated_client.table("student_skills")
             .select("skills(name)")
@@ -731,6 +722,55 @@ def get_learning_roadmap_endpoint(
                 student_skills.append(str(nested["name"]))
             elif isinstance(nested, list) and nested and nested[0].get("name"):
                 student_skills.append(str(nested[0]["name"]))
+
+        if job_id is not None:
+            job_res = (
+                authenticated_client.table("jobs")
+                .select("id, title, company, location, job_type")
+                .eq("id", job_id)
+                .maybe_single()
+                .execute()
+            )
+            if not job_res or not job_res.data:
+                raise HTTPException(status_code=404, detail=f"Job {job_id} not found.")
+            job_row = job_res.data
+            req_rows = (
+                authenticated_client.table("job_skills")
+                .select("skills(name)")
+                .eq("job_id", job_id)
+                .execute()
+            )
+            req_skills = []
+            for row in req_rows.data or []:
+                nested = row.get("skills")
+                if isinstance(nested, dict) and nested.get("name"):
+                    req_skills.append(str(nested["name"]))
+                elif isinstance(nested, list) and nested and nested[0].get("name"):
+                    req_skills.append(str(nested[0]["name"]))
+            st_lower = {s.lower() for s in student_skills}
+            matched = [s for s in req_skills if s.lower() in st_lower]
+            missing = [s for s in req_skills if s.lower() not in st_lower]
+            recommendations = [{
+                "job_id": job_row["id"],
+                "title": job_row.get("title") or "Target Role",
+                "company": job_row.get("company") or "",
+                "location": job_row.get("location") or "",
+                "job_type": job_row.get("job_type") or "",
+                "match_score": round(100.0 * len(matched) / max(1, len(req_skills)), 1),
+                "matched_skills": matched,
+                "missing_skills": missing,
+            }]
+        else:
+            preferences = get_student_preferences(authenticated_client, student_id)
+            recommendations = recommend_opportunities(
+                authenticated_client,
+                student_id,
+                location=preferences.get("preferred_location") or None,
+                job_type=preferences.get("preferred_job_type") or None,
+                remote=bool(preferences.get("remote_only", False)),
+                minimum_score=float(preferences.get("minimum_score") or 0),
+                limit=5,
+            )
 
         roadmaps = build_learning_roadmaps(
             recommendations,
@@ -905,6 +945,7 @@ async def run_planner_executor_agent(
         goal=request.goal,
         student_id=student_id,
         client=authenticated_client,
+        history=[m.model_dump() for m in (request.history or [])],
     )
 
     return AgentRunResponse(

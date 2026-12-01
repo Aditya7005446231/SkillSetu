@@ -19,8 +19,12 @@ def extract_opportunity_requirements(
         limit=6,
     )
     prompt = f"""
-Analyze this job or internship listing. Extract only requirements explicitly
-supported by the listing. Do not invent skills, education, dates, or eligibility.
+Analyze this job or internship listing. Extract every concrete technical skill,
+programming language, framework, library, database, cloud/DevOps tool, and CS
+fundamental explicitly mentioned in the Title or Description (including preferred
+or nice-to-have skills, using lower importance 0.5-0.7 and is_required: false).
+Prefer specific technical skills over generic role labels like 'Full-Stack Developer'.
+Do not invent skills, education, dates, or eligibility not supported by the listing.
 
 Use the retrieved skill-framework context only to interpret and canonicalize
 skill names. Do not add a framework skill unless it is supported by the listing.

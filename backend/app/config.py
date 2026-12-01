@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     app_version: str = "0.1.0"
     database_url: str = "sqlite:///./skillsetu.db"
     debug: bool = False
+    groq_model: str = "openai/gpt-oss-20b"
     openwebninja_api_key: str = ""
     openwebninja_api_host: str = "api.openwebninja.com"
     jsearch_country: str = "in"

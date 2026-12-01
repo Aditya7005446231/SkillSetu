@@ -112,7 +112,7 @@ export async function sendChatMessage(message, profile = {}) {
   return response.data
 }
 
-export async function runCoachAgent(goal) {
+export async function runCoachAgent(goal, history = []) {
   const {
     data: { session },
     error,
@@ -125,7 +125,7 @@ export async function runCoachAgent(goal) {
 
   const response = await api.post(
     '/api/agent/run',
-    { goal },
+    { goal, history },
     {
       headers: {
         Authorization: `Bearer ${session.access_token}`,

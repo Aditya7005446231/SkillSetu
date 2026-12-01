@@ -49,7 +49,7 @@ def call_llm_with_validation(
     and strict Pydantic validation with schema feedback retry.
     """
     client = get_groq_client()
-    model_name = model or os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+    model_name = model or os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
 
     messages = [
         {"role": "system", "content": system_prompt},
